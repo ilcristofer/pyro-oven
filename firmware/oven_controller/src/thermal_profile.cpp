@@ -115,24 +115,58 @@ static float s_soak_fraction = 1.0f;        // quota di soak necessaria (pietra 
 // platea alla successiva, ~4 min a 235 C). Finestre fisse da 60s ne vedevano
 // solo un pezzo: il duty saltava tra 0 e la potenza piena e l'assestamento
 // veniva riconosciuto per caso (sessione 27/9: 21 min invece di ~15).
+// Ma sotto i 250 in SEMPLICE il cielo scalda la pietra e la platea non cicla:
+// resta accesa al 7-17% o spenta per tutto il soak, nessun ciclo si chiude e
+// dal 14/10 la pietra era sempre "carica" solo per timeout (30 min, con l'ETA
+// fermo a ~1 min). Se il termostato non cambia stato per una finestra intera
+// (SOAK_WINDOW_STEADY_MS) la potenza media di quella finestra e' una misura
+// pulita quanto un ciclo: si confrontano finestre fisse.
 static float s_duty_sum_platea = 0;
 static int s_duty_count = 0;
-static bool s_duty_in_cycle = false;        // false fino alla prima accensione
+static bool s_duty_window_cycle = false;    // finestra aperta da un'accensione (ciclo)
+static bool s_duty_window_edges = false;    // finestra fissa: il termostato ha cambiato stato
+static float s_duty_window_tp = 0;          // sonda platea all'apertura della finestra
 static bool s_duty_prev_on = false;
-static float s_duty_prev_cycle = -1.0f;     // duty del ciclo precedente (-1 = nessuno)
+static float s_duty_prev_cycle = -1.0f;     // duty della finestra precedente (-1 = nessuna)
 static int s_duty_settle_cycles = 0;
 static unsigned long s_duty_last_ms = 0;    // ultimo campione: un buco rompe il ciclo
-static unsigned long s_duty_cycle_ms = 0;   // inizio del ciclo in corso
+static unsigned long s_duty_cycle_ms = 0;   // apertura della finestra in corso
+static SoakResult s_soak_result = SoakResult::NONE;
 
-static void soak_cycle_reset() {
+static void soak_window_open(unsigned long now, float tp, bool cycle) {
     s_duty_sum_platea = 0;
     s_duty_count = 0;
-    s_duty_in_cycle = false;
+    s_duty_window_cycle = cycle;
+    s_duty_window_edges = false;
+    s_duty_window_tp = tp;
+    s_duty_cycle_ms = now;
+}
+
+static void soak_cycle_reset() {
+    soak_window_open(0, 0, false);
     s_duty_prev_on = false;
     s_duty_prev_cycle = -1.0f;
     s_duty_settle_cycles = 0;
     s_duty_last_ms = 0;
-    s_duty_cycle_ms = 0;
+}
+
+// Chiude la finestra e la confronta con la precedente. Assestato = potenza
+// media ferma (in entrambe le direzioni: una che sale e' la pietra che assorbe
+// ancora) e sonda platea che non sale piu' (scendere va bene: e' l'overshoot)
+static void soak_window_close(unsigned long now, float tp, const char* kind) {
+    float duty = s_duty_sum_platea / (float)s_duty_count;
+    float minutes = (float)(now - s_duty_cycle_ms) / 60000.0f;
+    float rise = (minutes > 0.1f) ? (tp - s_duty_window_tp) / minutes : 0.0f;
+    if (s_duty_prev_cycle >= 0 &&
+        fabsf(s_duty_prev_cycle - duty) < SOAK_DUTY_SETTLE &&
+        rise <= SOAK_RISE_MAX) {
+        s_duty_settle_cycles++;
+    } else {
+        s_duty_settle_cycles = 0;
+    }
+    s_duty_prev_cycle = duty;
+    Serial.printf("ThermalProfile: soak %s %.1f min duty=%.0f%% platea %+.2f C/min, stabili=%d\n",
+                   kind, minutes, duty, rise, s_duty_settle_cycles);
 }
 
 // Bias ETA: il forno impara di quanto sbaglia la propria previsione di salita
@@ -918,51 +952,64 @@ void thermal_profile_record() {
             // della salita dentro darebbe un duty basso che non vuol dire nulla
             bool first = s_duty_last_ms == 0 || now - s_duty_last_ms > 10000;
             if (first || g_state.boost_platea) {
-                s_duty_in_cycle = false;
+                soak_window_open(now, tp, false);
                 s_duty_prev_cycle = -1.0f;
                 s_duty_settle_cycles = 0;
                 s_duty_prev_on = on;
             }
             s_duty_last_ms = now;
 
-            if (on && !s_duty_prev_on) {
-                // Accensione: chiude il ciclo in corso e ne apre uno nuovo
-                if (s_duty_in_cycle && s_duty_count >= 15) {
-                    float duty = s_duty_sum_platea / (float)s_duty_count;
-                    float period_min = (float)(now - s_duty_cycle_ms) / 60000.0f;
-                    // Assestato = fermo in entrambe le direzioni: un duty che
-                    // sale e' la pietra che assorbe ancora dopo l'overshoot
-                    if (s_duty_prev_cycle >= 0 &&
-                        fabsf(s_duty_prev_cycle - duty) < SOAK_DUTY_SETTLE) {
-                        s_duty_settle_cycles++;
-                    } else {
-                        s_duty_settle_cycles = 0;
-                    }
-                    s_duty_prev_cycle = duty;
-                    Serial.printf("ThermalProfile: soak ciclo %.1f min duty=%.0f%%, cicli stabili=%d\n",
-                                   period_min, duty, s_duty_settle_cycles);
-                }
-                s_duty_in_cycle = true;
-                s_duty_cycle_ms = now;
-                s_duty_sum_platea = 0;
-                s_duty_count = 0;
-            }
+            bool on_edge = on && !s_duty_prev_on;
+            bool off_edge = !on && s_duty_prev_on;
             s_duty_prev_on = on;
+            unsigned long win_ms = now - s_duty_cycle_ms;
 
-            if (s_duty_in_cycle) {
-                s_duty_sum_platea += on ? (float)oven_state_get_effective_power_platea() : 0.0f;
-                s_duty_count++;
+            if (on_edge) {
+                // Accensione: chiude il ciclo in corso e ne apre uno nuovo.
+                // Un ciclo piu' corto di SOAK_CYCLE_MIN_MS e' il termostato che
+                // sfarfalla sul target (133/134, accensioni ogni pochi secondi):
+                // si continua ad accumulare nello stesso ciclo
+                if (s_duty_window_cycle) {
+                    if (win_ms >= SOAK_CYCLE_MIN_MS) {
+                        soak_window_close(now, tp, "ciclo");
+                        soak_window_open(now, tp, true);
+                    }
+                } else {
+                    // Finestra fissa con dentro un pezzo di ciclo: si scarta
+                    soak_window_open(now, tp, true);
+                }
+            } else {
+                if (off_edge) s_duty_window_edges = true;
+                if (!s_duty_window_cycle && !s_duty_window_edges &&
+                    win_ms >= SOAK_WINDOW_STEADY_MS) {
+                    // Termostato fermo (sempre acceso o sempre spento) per una
+                    // finestra intera: misura pulita
+                    soak_window_close(now, tp, "finestra");
+                    soak_window_open(now, tp, false);
+                } else if (win_ms >= SOAK_WINDOW_MAX_MS) {
+                    // Ne' un ciclo ne' una finestra ferma in tutto questo tempo:
+                    // il regime e' cambiato, si riparte con una finestra fissa
+                    soak_window_open(now, tp, false);
+                }
             }
 
+            s_duty_sum_platea += on ? (float)oven_state_get_effective_power_platea() : 0.0f;
+            s_duty_count++;
+
+            // Pietra gia' carica (riaccensione a caldo, sonda platea gia' al
+            // target): non c'e' niente da aspettare
+            bool hot = s_soak_fraction < SOAK_HOT_FRACTION;
             bool settled = (s_duty_settle_cycles >= SOAK_SETTLE_CYCLES) &&
                            (soak_elapsed >= (unsigned long)SOAK_MIN_MINUTES * 60000UL);
             bool timeout = soak_elapsed >= (unsigned long)SOAK_MAX_MINUTES * 60000UL;
 
-            if (settled || timeout) {
+            if (hot || settled || timeout) {
                 g_state.stone_ready = true;
+                s_soak_result = hot ? SoakResult::HOT
+                              : settled ? SoakResult::SETTLED : SoakResult::TIMEOUT;
                 float measured = (float)soak_elapsed / 60000.0f;
                 Serial.printf("ThermalProfile: pietra carica dopo %.1f min (%s)\n",
-                               measured, timeout ? "timeout" : "duty assestato");
+                               measured, hot ? "gia' calda" : settled ? "duty assestato" : "timeout");
 
                 // Impara solo da misure pulite e da salite sostanziali: su una
                 // pietra gia' calda la misura non e' rappresentativa
@@ -1269,6 +1316,10 @@ static float soak_fraction_from(int start_platea, int target_platea) {
     return f;
 }
 
+SoakResult thermal_profile_get_soak_result() {
+    return g_state.stone_ready ? s_soak_result : SoakResult::NONE;
+}
+
 int thermal_profile_get_soak_total_minutes(int target) {
     int override_min = settings_get_soak_override();
     if (override_min > 0) return override_min;  // valore forzato dall'utente
@@ -1324,6 +1375,13 @@ int thermal_profile_get_ready_eta_minutes() {
                       * s_soak_fraction;
     if (g_state.soak_start_ms > 0) {
         soak_left -= (float)(millis() - g_state.soak_start_ms) / 60000.0f;
+        if (soak_left <= 0 && climb < 0.5f) {
+            // Il tempo appreso e' passato ma la pietra non risulta ancora
+            // carica: non si sa quanto manca. 0 = "STABILIZZAZIONE..." senza
+            // numero (prima restava "~1 min" fino al timeout di 30)
+            s_eta_displayed = 0;
+            return 0;
+        }
         if (soak_left < 0) soak_left = 0;
     }
 

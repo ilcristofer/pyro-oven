@@ -767,7 +767,10 @@ void ui_main_update() {
             }
         } else {
             int eta = thermal_profile_get_ready_eta_minutes();
-            if (eta >= 60) {
+            if (eta <= 0) {
+                // Pietra in stabilizzazione oltre il tempo appreso: niente numero
+                sprintf(buf, "...");
+            } else if (eta >= 60) {
                 sprintf(buf, "-%dh%02dm", eta / 60, eta % 60);
             } else {
                 sprintf(buf, "-%dm", eta);

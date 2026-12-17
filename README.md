@@ -228,7 +228,8 @@ When WiFi is on, the controller serves:
 Main `/api/status` fields: `on`, `mode`, `tc`/`tp` (top/bottom temperature),
 `ta` (box), `sc`/`sp` (set-points), `epc`/`epp` (effective power), `rc`/`rp`
 (element on/off), `tm`/`ts`/`tact` (timer), `pn`/`prog` (program), `stone`
-(stone ready), `eta`, `cool` (minutes to cool down), `aoff` (seconds to
+(stone ready), `srs` (why: 1 settled, 2 timeout, 3 already hot), `eta`,
+`cool` (minutes to cool down), `aoff` (seconds to
 auto-standby).
 
 Commands:

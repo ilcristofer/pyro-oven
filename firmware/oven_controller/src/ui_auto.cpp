@@ -37,6 +37,12 @@ LV_FONT_DECLARE(lv_font_montserrat_72);
 // Crostata del 4/11 a 180 (platea 134, pietra misurata 160): sopra bene,
 // fondo cotto ma non abbastanza anche con 5 min di boost platea finale.
 // Platea alzata di ~12 gradi: a 180 sonda 145, pietra ~170 (resta sotto T).
+// Torta del 25/11 a 180 (platea 145, stampo adatto): fondo ancora un po'
+// chiaro. Altri ~6 gradi tra 150 e 200: a 180 sonda 151, pietra ~175.
+// A 200 la platea torna a 168 come prima del 3/11, ma col cielo a 220
+// invece di 205 (allora il problema era il sopra troppo chiaro).
+// 17/12: fondo ancora da aumentare. Altri ~5-6 gradi tra 150 e 250:
+// a 180 sonda 156, a 205 sonda 178, a 250 sonda 210.
 //
 // Sopra i 300 e' la taratura pizza, invariata: la resistenza incandescente
 // irraggia gia' abbastanza e il cielo ha poco margine (asintoto ~440).
@@ -50,9 +56,9 @@ struct SimpleCalPoint { int16_t t; int8_t cielo; int8_t platea; };
 static const SimpleCalPoint SIMPLE_CAL[] = {
     // T     cielo  platea
     { 100,   20,    28 },
-    { 150,   20,    30 },
-    { 200,   20,    38 },
-    { 250,   20,    45 },
+    { 150,   20,    20 },
+    { 200,   20,    26 },
+    { 250,   20,    40 },
     { 300,    5,    48 },
     { 400,    5,    55 },
 };

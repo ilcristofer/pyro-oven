@@ -1380,11 +1380,12 @@ static void handleApiStatus() {
     // Pietra, servizio pizze, recupero e tempo al pronto reale
     pos += snprintf(buf + pos, STATUS_BUF_SIZE - pos,
         "\"aoff\":%d,"
-        "\"stone\":%s,\"svc\":%s,\"rec\":%s,\"eta\":%d,\"soak\":%d,"
+        "\"stone\":%s,\"srs\":%d,\"svc\":%s,\"rec\":%s,\"eta\":%d,\"soak\":%d,"
         "\"defc\":%d,\"defe\":%d,\"pred\":%.1f,\"clb\":%d,"
         "\"cool\":%d,\"ctc\":%.0f,\"ctp\":%.0f,\"camb\":%.0f,",
         oven_state_inactivity_remaining_s(),
         g_state.stone_ready ? "true" : "false",
+        (int)thermal_profile_get_soak_result(),
         g_state.service_mode ? "true" : "false",
         g_state.recovery_active ? "true" : "false",
         thermal_profile_get_ready_eta_minutes(),

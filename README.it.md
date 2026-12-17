@@ -229,7 +229,8 @@ Con il WiFi attivo il controller espone:
 Campi principali di `/api/status`: `on`, `mode`, `tc`/`tp` (temperatura cielo
 e platea), `ta` (scatola), `sc`/`sp` (set), `epc`/`epp` (potenza effettiva),
 `rc`/`rp` (resistenza accesa), `tm`/`ts`/`tact` (timer), `pn`/`prog`
-(programma), `stone` (pietra pronta), `eta`, `cool` (minuti al raffreddamento),
+(programma), `stone` (pietra pronta), `srs` (perché: 1 assestata, 2 tempo
+scaduto, 3 già calda), `eta`, `cool` (minuti al raffreddamento),
 `aoff` (secondi allo standby automatico).
 
 Comandi:

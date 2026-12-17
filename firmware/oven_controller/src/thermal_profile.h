@@ -54,6 +54,17 @@
 // duty non piu' in calo. Un ciclo contiene sia la parte sotto sia quella sopra
 // il target, quindi non serve scartare i tratti sopra target.
 #define SOAK_SETTLE_CYCLES      1
+// Platea che non cicla (sempre accesa a bassa potenza o sempre spenta, il
+// caso normale in SEMPLICE sotto i 250): finestre fisse al posto dei cicli
+#define SOAK_WINDOW_STEADY_MS   180000UL  // finestra senza cambi di stato = misura
+#define SOAK_WINDOW_MAX_MS      480000UL  // ne' ciclo ne' finestra ferma: si riparte
+#define SOAK_CYCLE_MIN_MS       90000UL   // cicli piu' corti = sfarfallio sul target
+#define SOAK_RISE_MAX           0.5f      // C/min: la sonda platea sale ancora = pietra che assorbe
+// Quota di soak sotto cui la pietra e' gia' carica (riaccensione a caldo)
+#define SOAK_HOT_FRACTION       0.1f
+
+// Perche' la pietra e' stata dichiarata carica (/api/status "srs")
+enum class SoakResult : uint8_t { NONE = 0, SETTLED = 1, TIMEOUT = 2, HOT = 3 };
 
 // Conferma del picco di overshoot. Il criterio precedente (3 letture
 // consecutive in calo) non scattava mai a bassa temperatura: il forno perde
@@ -143,6 +154,8 @@ int   thermal_profile_get_ready_eta_minutes();
 
 // Soak totale previsto per il target (override utente, appreso o default)
 int   thermal_profile_get_soak_total_minutes(int target);
+// Motivo della pietra carica (NONE finche' non lo e')
+SoakResult thermal_profile_get_soak_result();
 
 // Calo di temperatura del cielo negli ultimi ~20s (positivo = sta scendendo).
 // La sonda cielo e' in camera: reagisce in secondi all'apertura porta e
